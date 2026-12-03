@@ -7,11 +7,13 @@ const { services, events } = require('../models/models');
 
 // CHANGES (S1 security) in this file:
 //   REMOVED: const authMiddleWare = require('../auth/authMiddleWare')  (old alias, auth only)
-//   ADDED:   requireAuth
+//   ADDED:   requireAuth, requireRole
 //
 // Security (S1):
 //   requireAuth  - every route: 401 without a valid JWT
+//   requireRole  - create / update / delete only: 403 unless the user is an editor
 const requireAuth = require('../auth/requireAuth');
+const requireRole = require('../auth/requireRole');
 
 // org id from environment
 const org = process.env.ORG_ID;
@@ -68,7 +70,7 @@ router.get('/search', requireAuth, (req, res, next) => {
 });
 
 // API endpoint to POST new service
-router.post('/', requireAuth, (req, res, next) => {
+router.post('/', requireAuth, requireRole('editor'), (req, res, next) => {
   const newService = req.body;
   newService.org = [org];
   services.create(newService, (error, data) => {
@@ -81,7 +83,7 @@ router.post('/', requireAuth, (req, res, next) => {
 });
 
 // API endpoint to PUT -> update service
-router.put('/update/:id', requireAuth, (req, res, next) => {
+router.put('/update/:id', requireAuth, requireRole('editor'), (req, res, next) => {
   services.findByIdAndUpdate(req.params.id, req.body, (error, data) => {
     if (error) {
       return next(error);
@@ -95,7 +97,7 @@ router.put('/update/:id', requireAuth, (req, res, next) => {
 });
 
 // API endpoint to hard DELETE event by ID
-router.delete('/:id', requireAuth, async (req, res, next) => {
+router.delete('/:id', requireAuth, requireRole('editor'), async (req, res, next) => {
   // only delete service if no events are using that service
   const serviceEvents = await events.find({ services: req.params.id, org: org })
 
