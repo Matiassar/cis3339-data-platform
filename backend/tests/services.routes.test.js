@@ -1,4 +1,4 @@
-// Route tests for S1 on /services: auth (more tests are added with the role and org changes).
+// Route tests for S1 on /services: auth and editor role (org isolation tests come next).
 // The mongoose models are replaced with in-memory stubs, so no database is needed.
 //   run with:  npm test   (from the backend folder)
 const { test, before, after, beforeEach } = require('node:test');
@@ -122,6 +122,15 @@ for (const [method, path] of allRoutes) {
   test(`${method} ${path} without a token -> 401`, async () => {
     const res = await call(method, path, { body: method === 'GET' ? undefined : { name: 'x' } });
     assert.strictEqual(res.status, 401);
+    assert.strictEqual(calls.length, 0, 'database must not be touched');
+  });
+}
+
+// --- viewer gets 403 on writes ------------------------------------------------
+for (const [method, path] of allRoutes.filter(([m]) => m !== 'GET')) {
+  test(`viewer ${method} ${path} -> 403 and nothing changes`, async () => {
+    const res = await call(method, path, { role: 'viewer', body: { name: 'Hacked' } });
+    assert.strictEqual(res.status, 403);
     assert.strictEqual(calls.length, 0, 'database must not be touched');
   });
 }
