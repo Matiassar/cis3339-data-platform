@@ -1,4 +1,4 @@
-// Route tests for S1 on /services: auth and editor role (org isolation tests come next).
+// Route tests for S1 on /services: auth, editor role, and org isolation.
 // The mongoose models are replaced with in-memory stubs, so no database is needed.
 //   run with:  npm test   (from the backend folder)
 const { test, before, after, beforeEach } = require('node:test');
@@ -126,7 +126,16 @@ for (const [method, path] of allRoutes) {
   });
 }
 
-// --- viewer gets 403 on writes ------------------------------------------------
+// --- viewer can read, but gets 403 on writes ------------------------------------
+test('viewer can list, get, and search services', async () => {
+  assert.strictEqual((await call('GET', '/', { role: 'viewer' })).status, 200);
+  assert.strictEqual((await call('GET', `/id/${SVC_A}`, { role: 'viewer' })).status, 200);
+  assert.strictEqual(
+    (await call('GET', '/search?searchBy=name&name=food', { role: 'viewer' })).status,
+    200
+  );
+});
+
 for (const [method, path] of allRoutes.filter(([m]) => m !== 'GET')) {
   test(`viewer ${method} ${path} -> 403 and nothing changes`, async () => {
     const res = await call(method, path, { role: 'viewer', body: { name: 'Hacked' } });
@@ -134,3 +143,95 @@ for (const [method, path] of allRoutes.filter(([m]) => m !== 'GET')) {
     assert.strictEqual(calls.length, 0, 'database must not be touched');
   });
 }
+
+// --- editor can write in their own org -------------------------------------------
+test('editor can create, update, and delete a service in their org', async () => {
+  let res = await call('POST', '/', {
+    role: 'editor',
+    body: { name: 'Tutoring', description: 'Homework help', status: 'Active' }
+  });
+  assert.strictEqual(res.status, 200);
+  const created = db.find((d) => d.name === 'Tutoring');
+  assert.strictEqual(String(created.org), ORG_A);
+
+  res = await call('PUT', `/update/${SVC_A}`, { role: 'editor', body: { status: 'Inactive' } });
+  assert.strictEqual(res.status, 201);
+  assert.strictEqual(db.find((d) => d._id === SVC_A).status, 'Inactive');
+
+  res = await call('DELETE', `/${SVC_A}`, { role: 'editor' });
+  assert.strictEqual(res.status, 200);
+  assert.ok(!db.some((d) => d._id === SVC_A));
+});
+
+test('editor cannot delete a service that an event in their org uses', async () => {
+  eventsDb.push({ _id: 'e1', services: [SVC_A], org: ORG_A });
+  const res = await call('DELETE', `/${SVC_A}`, { role: 'editor' });
+  assert.strictEqual(res.status, 400);
+  assert.ok(db.some((d) => d._id === SVC_A));
+});
+
+// --- org isolation ---------------------------------------------------------------
+test('list and search only return the caller org services', async () => {
+  const list = await (await call('GET', '/', { role: 'viewer' })).json();
+  assert.deepStrictEqual(list.map((s) => s._id), [SVC_A]);
+
+  const found = await (
+    await call('GET', '/search?searchBy=name&name=food', { role: 'viewer' })
+  ).json();
+  assert.deepStrictEqual(found.map((s) => s._id), [SVC_A]);
+});
+
+test('a service from another org is not accessible (read, update, delete -> 404)', async () => {
+  assert.strictEqual((await call('GET', `/id/${SVC_B}`, { role: 'editor' })).status, 404);
+  assert.strictEqual(
+    (await call('PUT', `/update/${SVC_B}`, { role: 'editor', body: { name: 'Mine now' } })).status,
+    404
+  );
+  assert.strictEqual((await call('DELETE', `/${SVC_B}`, { role: 'editor' })).status, 404);
+  const svcB = db.find((d) => d._id === SVC_B);
+  assert.strictEqual(svcB.name, 'Food Bank', 'other org service must be unchanged');
+});
+
+// --- org never comes from the body or URL ------------------------------------------
+test('create ignores an org in the body and uses the JWT org', async () => {
+  await call('POST', '/', { role: 'editor', body: { name: 'Sneaky', org: ORG_B } });
+  assert.strictEqual(String(db.find((d) => d.name === 'Sneaky').org), ORG_A);
+});
+
+test('update cannot move a service to another org through the body', async () => {
+  const res = await call('PUT', `/update/${SVC_A}`, {
+    role: 'editor',
+    body: { name: 'Moved', org: ORG_B, _id: SVC_B }
+  });
+  assert.strictEqual(res.status, 201);
+  const [, , update] = calls.find(([name]) => name === 'findOneAndUpdate');
+  assert.ok(!('org' in update) && !('_id' in update), 'org/_id must not reach the update');
+  assert.strictEqual(String(db.find((d) => d.name === 'Moved').org), ORG_A);
+});
+
+test('an org in the query string cannot widen a search', async () => {
+  const res = await call('GET', `/search?searchBy=name&name=food&org=${ORG_B}`, { role: 'viewer' });
+  const found = await res.json();
+  assert.deepStrictEqual(found.map((s) => s._id), [SVC_A]);
+});
+
+test('every database filter is scoped to the JWT org', async () => {
+  await call('GET', '/', { role: 'editor' });
+  await call('GET', `/id/${SVC_A}`, { role: 'editor' });
+  await call('GET', '/search?searchBy=description&description=food', { role: 'editor' });
+  await call('PUT', `/update/${SVC_A}`, { role: 'editor', body: { name: 'x' } });
+  await call('DELETE', `/${SVC_A}`, { role: 'editor' });
+  const filters = calls.filter(([name]) => name !== 'create').map(([, f]) => f);
+  assert.ok(filters.length >= 6);
+  for (const f of filters) assert.strictEqual(String(f.org), ORG_A);
+});
+
+// --- malformed ids ------------------------------------------------------------------
+test('a malformed id returns 404 instead of a server error', async () => {
+  assert.strictEqual((await call('GET', '/id/not-an-id', { role: 'viewer' })).status, 404);
+  assert.strictEqual(
+    (await call('PUT', '/update/not-an-id', { role: 'editor', body: { name: 'x' } })).status,
+    404
+  );
+  assert.strictEqual((await call('DELETE', '/not-an-id', { role: 'editor' })).status, 404);
+});
