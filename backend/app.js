@@ -4,8 +4,8 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const morgan = require('morgan');
-
 const cors = require('cors');
+
 // allow using a .env file
 require('dotenv').config();
 
@@ -28,8 +28,8 @@ mongoose
   .then(() => {
     console.log('Database connection Success!');
   })
-  .catch((err) => {
-    console.error('Mongo Connection Error', err);
+  .catch(() => {
+    console.error('Mongo Connection Error');
   });
 
 // declare port number for the api
@@ -52,23 +52,74 @@ app.get('/health', (req, res) => {
   });
 });
 
-// setup middle ware for routes
+// setup middleware for routes
 app.use('/clients', require('./routes/clients'));
 app.use('/events', require('./routes/events'));
 app.use('/org', require('./routes/org'));
 app.use('/services', require('./routes/services'));
 app.use('/users', require('./routes/users'));
 
-app.listen(PORT, () => {
-  console.log(`Server listening on port ${PORT}`);
+// handle requests to nonexistent routes
+app.use((req, res, next) => {
+  const error = new Error('Route not found');
+  error.statusCode = 404;
+  next(error);
 });
 
-// error handler
-app.use(function (err, req, res, next) {
-  // logs error and error code to console
-  console.error(err.message, req);
-  if (!err.statusCode) {
-    err.statusCode = 500;
+// centralized error-handling middleware
+app.use((err, req, res, next) => {
+  if (res.headersSent) {
+    return next(err);
   }
-  res.status(err.statusCode).send(err.message);
+
+  let statusCode = err.statusCode || err.status || 500;
+
+  if (
+    err.name === 'ValidationError' ||
+    err.name === 'CastError' ||
+    err.type === 'entity.parse.failed'
+  ) {
+    statusCode = 400;
+  }
+
+  if (
+    !Number.isInteger(statusCode) ||
+    statusCode < 400 ||
+    statusCode > 599
+  ) {
+    statusCode = 500;
+  }
+
+  const messages = {
+    400: 'Invalid request or validation failed',
+    401: 'Authentication required',
+    403: 'Access denied',
+    404: 'Resource not found',
+    405: 'Method not allowed',
+    406: 'Request cannot be accepted',
+    409: 'Resource conflict',
+    413: 'Request is too large',
+    415: 'Unsupported media type',
+    422: 'Unable to process request',
+    429: 'Too many requests',
+    500: 'Internal server error'
+  };
+
+  const message =
+    statusCode >= 500
+      ? 'Internal server error'
+      : messages[statusCode] || 'Request failed';
+
+  if (statusCode >= 500) {
+    console.error('Unexpected server error:', err.name);
+  }
+
+  return res.status(statusCode).json({
+    error: message
+  });
+});
+
+// start the server
+app.listen(PORT, () => {
+  console.log(`Server listening on port ${PORT}`);
 });
