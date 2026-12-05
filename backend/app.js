@@ -7,7 +7,7 @@ const morgan = require('morgan');
 
 const cors = require('cors');
 // allow using a .env file
-require('dotenv').config(); //require the dotenv
+require('dotenv').config();
 
 // creates a new instance of express application
 const app = express();
@@ -38,6 +38,19 @@ const PORT = process.env.PORT || 3000;
 // setup and access request body
 app.use(express.json());
 app.use(morgan('dev'));
+
+// public health check endpoint
+app.get('/health', (req, res) => {
+  const dbStatus =
+    mongoose.connection.readyState === 1
+      ? 'connected'
+      : 'disconnected';
+
+  res.status(200).json({
+    status: 'ok',
+    db: dbStatus
+  });
+});
 
 // setup middle ware for routes
 app.use('/clients', require('./routes/clients'));
