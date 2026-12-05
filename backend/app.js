@@ -4,10 +4,13 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const morgan = require('morgan');
-
 const cors = require('cors');
+
+// import centralized error middleware
+const errorHandler = require('./middleware/errorHandler');
+
 // allow using a .env file
-require('dotenv').config(); //require the dotenv
+require('dotenv').config();
 
 // creates a new instance of express application
 const app = express();
@@ -28,8 +31,8 @@ mongoose
   .then(() => {
     console.log('Database connection Success!');
   })
-  .catch((err) => {
-    console.error('Mongo Connection Error', err);
+  .catch(() => {
+    console.error('Mongo Connection Error');
   });
 
 // declare port number for the api
@@ -39,23 +42,38 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json());
 app.use(morgan('dev'));
 
-// setup middle ware for routes
+// public health check endpoint
+app.get('/health', (req, res) => {
+  const dbStatus =
+    mongoose.connection.readyState === 1
+      ? 'connected'
+      : 'disconnected';
+
+  res.status(200).json({
+    status: 'ok',
+    db: dbStatus
+  });
+});
+
+// setup middleware for routes
 app.use('/clients', require('./routes/clients'));
 app.use('/events', require('./routes/events'));
 app.use('/org', require('./routes/org'));
 app.use('/services', require('./routes/services'));
 app.use('/users', require('./routes/users'));
 
-app.listen(PORT, () => {
-  console.log(`Server listening on port ${PORT}`);
+// handle requests to nonexistent routes
+app.use((req, res, next) => {
+  const error = new Error('Route not found');
+  error.statusCode = 404;
+  next(error);
 });
 
-// error handler
-app.use(function (err, req, res, next) {
-  // logs error and error code to console
-  console.error(err.message, req);
-  if (!err.statusCode) {
-    err.statusCode = 500;
-  }
-  res.status(err.statusCode).send(err.message);
+// centralized error-handling middleware
+// must be registered after all routes
+app.use(errorHandler);
+
+// start the server
+app.listen(PORT, () => {
+  console.log(`Server listening on port ${PORT}`);
 });

@@ -17,7 +17,9 @@ router.use(requireAuth);
 // Reject tokens without a valid organization
 router.use((req, res, next) => {
   if (!req.user.orgId || !mongoose.isValidObjectId(req.user.orgId)) {
-    return res.status(401).json({ message: "Invalid organization" });
+    return res.status(401).json({
+      error: "Invalid organization"
+    });
   }
   next();
 });
@@ -38,12 +40,20 @@ router.get("/", async (req, res, next) => {
 // GET a single event by ID
 router.get("/id/:id", async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({
+        error: "Event not found"
+      });
+    }
+
     const data = await events.findOne(
       withOrg({ _id: req.params.id }, req)
     );
 
     if (!data) {
-      return res.status(404).send("Event not found");
+      return res.status(404).json({
+        error: "Event not found"
+      });
     }
 
     res.json(data);
@@ -70,7 +80,9 @@ router.get("/search/", async (req, res, next) => {
         break;
 
       default:
-        return res.status(400).send("invalid searchBy");
+        return res.status(400).json({
+          error: "Invalid searchBy parameter"
+        });
     }
 
     const data = await events.find(withOrg(dbQuery, req));
@@ -112,12 +124,20 @@ router.get("/client/:id/not-registered", async (req, res, next) => {
 // GET attendee details for an event
 router.get("/attendees/:id", async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({
+        error: "Event not found"
+      });
+    }
+
     const event = await events.findOne(
       withOrg({ _id: req.params.id }, req)
     );
 
     if (!event) {
-      return res.status(404).send("Event not found");
+      return res.status(404).json({
+        error: "Event not found"
+      });
     }
 
     const attendeeIds = event.attendees.map((attendee) =>
@@ -181,6 +201,12 @@ router.post("/", requireRole("editor"), async (req, res, next) => {
 // PUT update an event (editor only)
 router.put("/update/:id", requireRole("editor"), async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({
+        error: "Event not found"
+      });
+    }
+
     // Only allow editable event fields
     const allowedFields = [
       "name",
@@ -205,7 +231,9 @@ router.put("/update/:id", requireRole("editor"), async (req, res, next) => {
     );
 
     if (!data) {
-      return res.status(404).send("Event not found");
+      return res.status(404).json({
+        error: "Event not found"
+      });
     }
 
     res.status(200).send("Event updated successfully");
@@ -228,7 +256,7 @@ router.put("/register", requireRole("editor"), async (req, res, next) => {
       !mongoose.isValidObjectId(clientId)
     ) {
       return res.status(404).json({
-        message: "Event or client not found"
+        error: "Event or client not found"
       });
     }
 
@@ -243,7 +271,7 @@ router.put("/register", requireRole("editor"), async (req, res, next) => {
 
     if (!event || !client) {
       return res.status(404).json({
-        message: "Event or client not found"
+        error: "Event or client not found"
       });
     }
 
@@ -267,7 +295,7 @@ router.put("/register", requireRole("editor"), async (req, res, next) => {
 
       if (!existingEvent) {
         return res.status(404).json({
-          message: "Event or client not found"
+          error: "Event or client not found"
         });
       }
 
@@ -296,7 +324,7 @@ router.put("/deregister", requireRole("editor"), async (req, res, next) => {
       !mongoose.isValidObjectId(clientId)
     ) {
       return res.status(404).json({
-        message: "Event or client not found"
+        error: "Event or client not found"
       });
     }
 
@@ -311,7 +339,7 @@ router.put("/deregister", requireRole("editor"), async (req, res, next) => {
 
     if (!event || !client) {
       return res.status(404).json({
-        message: "Event or client not found"
+        error: "Event or client not found"
       });
     }
 
@@ -335,7 +363,7 @@ router.put("/deregister", requireRole("editor"), async (req, res, next) => {
 
       if (!existingEvent) {
         return res.status(404).json({
-          message: "Event or client not found"
+          error: "Event or client not found"
         });
       }
 
@@ -353,19 +381,27 @@ router.put("/deregister", requireRole("editor"), async (req, res, next) => {
 // DELETE an event by ID (editor only)
 router.delete("/:id", requireRole("editor"), async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({
+        error: "Event not found"
+      });
+    }
+
     const data = await events.findOne(
       withOrg({ _id: req.params.id }, req)
     );
 
     if (!data) {
-      return res.status(404).send("Event not found");
+      return res.status(404).json({
+        error: "Event not found"
+      });
     }
 
     // Only delete events without attendees
     if (data.attendees.length !== 0) {
-      return res.status(400).send(
-        "Event has attendees and can't be deleted."
-      );
+      return res.status(400).json({
+        error: "Event has attendees and can't be deleted."
+      });
     }
 
     const deletedEvent = await events.findOneAndDelete(
@@ -384,12 +420,14 @@ router.delete("/:id", requireRole("editor"), async (req, res, next) => {
       );
 
       if (existingEvent) {
-        return res.status(400).send(
-          "Event has attendees and can't be deleted."
-        );
+        return res.status(400).json({
+          error: "Event has attendees and can't be deleted."
+        });
       }
 
-      return res.status(404).send("Event not found");
+      return res.status(404).json({
+        error: "Event not found"
+      });
     }
 
     res.status(200).send("Event deleted successfully");
