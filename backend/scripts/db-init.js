@@ -131,7 +131,6 @@ async function main() {
     events: await events.countDocuments({ org: orgId })
   };
   console.log('Initialization complete:', counts);
-  console.log(`Log in with ${viewer.username}/${viewer.password} (viewer) or ${editor.username}/${editor.password} (editor).`);
 }
 
 main()

@@ -20,7 +20,7 @@ This project has been developed over time by students in the CIS 4339 course. Th
 | Node.js | **22 or 24 (LTS)**, as used by the team and CI. Check with `node --version`. |
 | npm | Comes with Node.js |
 | Git | Any recent version |
-| MongoDB | A MongoDB Atlas cluster (the committed `backend/.env` already points to the course cluster) |
+| MongoDB | Local MongoDB or a MongoDB Atlas cluster configured in `backend/.env` |
 
 ## Repository layout
 
@@ -70,7 +70,7 @@ Open <http://localhost:5173> and log in with one of the demo users below.
 
 > If `npm install` prints an `install-scripts` warning about **bcrypt**, run `npm rebuild bcrypt` in `backend/` before starting it.
 
-> If the backend prints `querySrv ECONNREFUSED`, your network is blocking the DNS lookup used by `mongodb+srv://` addresses. The committed `MONGO_URL` already uses the standard `mongodb://` format that lists the cluster's servers directly, so pull the latest `main`; if you changed it locally, restore it with `git restore backend/.env`.
+> If the backend prints `querySrv ECONNREFUSED`, your network is blocking the DNS lookup used by `mongodb+srv://` addresses. Use the standard `mongodb://` connection string from Atlas, which lists the cluster hosts directly, in your local `backend/.env`.
 
 ## Demo users
 
@@ -79,7 +79,7 @@ Open <http://localhost:5173> and log in with one of the demo users below.
 | Viewer | `user` | `user` | View clients, events, services, and the dashboard |
 | Editor | `admin` | `admin` | Everything a viewer can, plus create, edit, delete, and register clients for events |
 
-Passwords are stored as bcrypt hashes; the plaintext values only exist in `backend/.env` for the seed script.
+These are local development defaults. Use separate usernames and strong passwords for the hosted demo. The seed script stores password hashes.
 
 ## Environment files
 
@@ -91,7 +91,7 @@ copy backend\.env.example backend\.env
 copy frontend\.env.example frontend\.env
 ```
 
-For grading, the working `backend/.env` and `frontend/.env` are **submitted separately via Canvas** — drop those files in place of the copied templates and the app runs with no further configuration. Every value in them was created only for this course project (a dedicated Atlas cluster, a database user limited to this project, and a random JWT secret), and will be rotated/removed after grading.
+Course grading environment files are submitted separately via Canvas. Keep the hosted demo settings separate from local and course settings.
 
 ### `backend/.env`
 
@@ -160,24 +160,68 @@ npm run test:watch # re-runs on file changes while developing
 - The interceptor tests start a small fake HTTP server inside the test file, so **they never touch the team's backend or database**.
 - CI runs `npm test` on every pull request, after the build.
 
-## Deployment
+## Deployment (D2)
 
-`frontend/dist` is a static site and can be hosted on any static host (Netlify, Cloudflare Pages, Render static site, Apache, nginx, and so on).
+Render serves the Vue production build as a static site and runs the Express API on a Free Web Service. The API connects to a dedicated MongoDB Atlas Free cluster with synthetic demo data.
 
-1. Set `VITE_ROOT_API` to the **deployed backend URL** in the host's build settings (or in `frontend/.env`), then build with `npm run build`. Publish the `dist` folder.
-2. Set the backend's `CORS_ORIGIN` to the **deployed frontend URL** so the browser is allowed to call the API.
+The hosted frontend, API, and health check URLs are pending deployment. Confirm B2 (#33) is merged and included in the revision before deploying the API publicly.
 
-### SPA fallback (required)
+### Atlas and demo data
 
-The app uses HTML5 history routing (`/clientdetails/123`, not `/#/clientdetails/123`). Those paths only exist inside the Vue app, so the host must answer **every unknown path with `index.html`**. Otherwise refreshing a page like `/clientdetails/123` returns 404.
+1. Create a dedicated Atlas project and Free (M0) cluster. Create a password-authenticated user with `readWrite` on `dataplatform` only.
+2. Temporarily allow your current public IP in Atlas Network Access for seeding. In the Render API service's **Connect > Outbound** panel, get the outbound CIDR ranges and add them to Atlas for the API. Remove the temporary seeding entry when finished. Use the listed CIDRs and avoid an unrestricted entry.
+3. Copy the Atlas driver connection string, include `/dataplatform` before its query string, and percent-encode any special characters in the database password.
+4. Use Node.js 22. Generate a new 24-character hex `ORG_ID` from 12 random bytes. Generate a separate JWT signing secret from at least 48 random bytes and choose distinct demo usernames and strong passwords. Store credentials in a password manager or a private local file.
+5. From `backend/`, install dependencies with `npm install`. Export `MONGO_URL`, `ORG_ID`, and all four `SEED_*` variables from the deployment settings into the seeding process. Verify the URI targets the dedicated Atlas cluster before running `npm run db:init`. Use the default non-destructive mode. The script creates the organization, both demo accounts, synthetic records, and indexes. It leaves existing account passwords in place if run again.
 
-- **Netlify / Cloudflare Pages:** already handled. `frontend/public/_redirects` (`/* /index.html 200`) is copied into `dist` on every build.
-- **`npm run preview`:** handled automatically by Vite.
-- **nginx:** `try_files $uri $uri/ /index.html;`
-- **Apache:** `FallbackResource /index.html`
-- **Render static site:** add a rewrite rule from `/*` to `/index.html`.
+### Render API
 
-To verify: open the deployed (or previewed) site, go to a client's details page, and press F5. The same page should load.
+1. In Render, create a **Web Service** linked to this GitHub repository. Select the D2 deployment branch once it contains the reviewed B2 merge, or select `main` after both changes are merged.
+2. Use these service settings.
+
+   | Setting | Value |
+   | --- | --- |
+   | Runtime | Node |
+   | Instance type | Free |
+   | Root directory | `backend` |
+   | Build command | `npm install` |
+   | Start command | `node app.js` |
+   | Health check path | `/health` |
+
+3. Set `NODE_VERSION` to `22.x` and `SKIP_INSTALL_DEPS` to `true` so the build command handles installation. Set `MONGO_URL`, `ORG_ID`, and `JWT_SECRET` using the deployment values. Set `CORS_ORIGIN` to the exact HTTPS origin of the static site, without a trailing slash. If the static site URL hasn't been assigned yet, use `https://frontend.invalid` temporarily and replace it after creating the static site. Render supplies `PORT`. The API does not need the seed account passwords.
+4. Allow the service's outbound CIDRs in Atlas, then deploy or retry the deployment. Copy the HTTPS service URL from the dashboard.
+
+### Render frontend
+
+1. Create a **Static Site** linked to the same repository and branch.
+
+   | Setting | Value |
+   | --- | --- |
+   | Root directory | `frontend` |
+   | Build command | `npm install --include=dev && npm run build` |
+   | Publish directory | `dist` |
+
+2. Set `NODE_VERSION` to `22.x`, `SKIP_INSTALL_DEPS` to `true`, and `VITE_ROOT_API` to the API service's public HTTPS URL. The API URL is embedded in the bundle at build time. Rebuild after changing it.
+3. Under **Redirects/Rewrites**, add a **Rewrite** from `/*` to `/index.html`. This lets Vue Router handle a direct request or refresh at `/clientdetails/:id`.
+4. Copy the static site's public HTTPS origin into the API service's `CORS_ORIGIN` and redeploy the API.
+
+The repository does not track npm lockfiles, so Render uses `npm install`, as CI does. Render Free web services can sleep when idle, so allow time for the first request before a demo. Web services and static sites share workspace bandwidth and build quotas. Atlas Free clusters have storage and throughput limits. [Render Free limits](https://render.com/docs/free) · [Atlas Free limits](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/)
+
+### Verify the hosted build
+
+1. Check the Render startup logs and request `/health` while logged out. Expect HTTP 200 and `{"status":"ok","db":"connected"}`.
+2. Open the static site and sign in as the viewer and editor separately. Verify the dashboard and the clients, services, and events pages. Confirm the viewer can read records and receives HTTP 403 on protected writes. As the editor, create, update, and delete disposable synthetic records.
+3. Open a client detail page and refresh it. Confirm the URL still loads the same client and the login persists. Check the browser network and console panels for API failures and Vue warnings.
+4. Check both CORS responses using the actual base URLs. The first response should include `Access-Control-Allow-Origin` matching the static site. The second must not authorize `https://example.com`.
+
+   ```sh
+   curl -i -X OPTIONS "$API_URL/clients" -H "Origin: $FRONTEND_URL" \
+     -H 'Access-Control-Request-Method: GET' -H 'Access-Control-Request-Headers: authorization'
+   curl -i -X OPTIONS "$API_URL/clients" -H 'Origin: https://example.com' \
+     -H 'Access-Control-Request-Method: GET'
+   ```
+
+5. Verify error responses contain a readable JSON error and no stack trace, database error object, or credentials. Record the verified frontend, API, and health check URLs here and use the hosted static site for the final demo.
 
 ## Development workflow
 
@@ -189,8 +233,5 @@ To verify: open the deployed (or previewed) site, go to a client's details page,
 ## Known limitations
 
 - **Vite 3 and Vitest 0.25 advisories.** Dependabot reports advisories in Vite 3, its `launch-editor` helper, and Vitest's UI server. They affect only the local dev server (`npm run dev`) and the Vitest UI (`vitest --ui`, which this project never runs; tests use `vitest run`). The production build in `dist` is not affected. Don't expose the dev server with `--host`, and stop it when not in use. Upgrading Vite and Vitest (major-version changes) is planned for Sprint 3.
-- **Backend authorization and organization isolation are not enforced yet.** Role checks and `withOrg` scoping are Sprint 3 work (S1); until then, editor-only rules are enforced in the UI only.
-- **CORS still allows any origin** (`*`) until S1 locks it to `CORS_ORIGIN`.
-- **Unused `uuid` dependency** in the backend has an open Dependabot advisory; it is not imported anywhere and will be removed.
 - **Viewers can type into form fields on details pages,** but Update, Delete, and Register are disabled, so nothing is saved. Locking the fields themselves is a planned polish item.
 - **Environment files are not in the repository.** Because the repo is public, `backend/.env` and `frontend/.env` are kept out of version control (`.gitignore`) and submitted via Canvas for grading instead. `.env.example` templates document the required variables. The credentials used earlier in the project (and still present in older git history) were rotated after the repo was made public, so the historical values no longer work. Safeguards remain in place: a dedicated course-only Atlas cluster, a least-privilege database user (`readWrite` on `dataplatform` only — no user/network/cluster management), and `npm run db:init` to restore data if needed. `main` is protected (pull request + passing CI required; no direct pushes or force-pushes).
